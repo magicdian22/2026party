@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>大同國小明星教師退休歡宴</title>
+    
+    <!-- 引入 Tailwind CSS 來做美美的排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 引入 FontAwesome 圖示庫 (取代原本需要安裝的 Lucide 圖示) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- 引入 React 與 ReactDOM (直接在瀏覽器執行 React) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- 引入 Babel 編譯器 (讓瀏覽器看得懂 React 的 JSX 語法) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body { font-family: 'Inter', '微軟正黑體', sans-serif; }
+    </style>
+</head>
+<body class="bg-[#f8fafc]">
+    <!-- 這是 React 程式將會渲染進來的地方 -->
+    <div id="root"></div>
+
+    <!-- 撰寫 React 程式碼 -->
+    <script type="text/babel">
+        const { useState, useMemo, useEffect } = React;
+
+        // ==========================================
+        // ⚠️ 請在這裡貼上您的 Google Apps Script 網址
+        // ==========================================
+        const GOOGLE_SCRIPT_URL = ""; 
+
+        // 產生或取得本機的唯一識別碼 (讓使用者可以刪除自己填寫的資料)
+        const getLocalUid = () => {
+          let uid = localStorage.getItem('survey_user_uid');
+          if (!uid) {
+            uid = 'user_' + Math.random().toString(36).substr(2, 9);
+            localStorage.setItem('survey_user_uid', uid);
+          }
+          return uid;
+        };
+
+        const DATES = [
+          '7/24 (五)', '7/25 (六)', '7/26 (日)', '7/27 (一)', '7/28 (二)', '7/29 (三)', '7/30 (四)',
+          '7/31 (五)', '8/1 (六)', '8/2 (日)', '8/3 (一)', '8/4 (二)', '8/5 (三)', '8/6 (四)',
+          '8/7 (五)', '8/8 (六)', '8/9 (日)', '8/10 (一)'
+        ];
+
+        const TIMES = [
+          { id: 'noon', label: '中午 12:30', icon: <i className="fa-regular fa-clock mr-1"></i> },
+          { id: 'evening', label: '晚上 18:30', icon: <i className="fa-regular fa-clock mr-1"></i> }
+        ];
+
+        function App() {
+          const [activeTab, setActiveTab] = useState('vote');
+          const [name, setName] = useState('');
+          const [selections, setSelections] = useState({});
+          const [submitMessage, setSubmitMessage] = useState('');
+          const [errorMessage, setErrorMessage] = useState('');
+          const [confirmAction, setConfirmAction] = useState(null);
+          
+          const [isCloudLoading, setIsCloudLoading] = useState(true);
+          const [responses, setResponses] = useState([]);
+          const userUid = getLocalUid();
+
+          const fetchData = async () => {
+            if (!GOOGLE_SCRIPT_URL) {
+              const savedData = localStorage.getItem('local_survey_data');
+              if (savedData) setResponses(JSON.parse(savedData));
+              setIsCloudLoading(false);
+              return;
+            }
+            try {
+              const res = await fetch(GOOGLE_SCRIPT_URL);
+              const data = await res.json();
+              if (Array.isArray(data)) setResponses(data);
+            } catch (error) {
+              console.error("讀取資料失敗:", error);
+            } finally {
+              setIsCloudLoading(false);
+            }
+          };
+
+          // 設定定時更新資料
+          useEffect(() => {
+            fetchData();
+            const interval = setInterval(fetchData, 10000);
+            return () => clearInterval(interval);
+          }, []);
+
+          const toggleSelection = (date, timeId) => {
+            setErrorMessage('');
+            setSelections(prev => ({
+              ...prev, [date]: { ...prev[date], [timeId]: !prev[date]?.[timeId] }
+            }));
+          };
+
+          const handleSubmit = async (e) => {
+            e.preventDefault();
+            setErrorMessage('');
+            if (!name.trim()) return setErrorMessage('請輸入您的尊姓大名喔！');
+            const hasSelected = Object.values(selections).some(day => day.noon || day.evening);
+            if (!hasSelected) return setErrorMessage('請至少選擇一個您可以參加的良辰吉時！');
+
+            try {
+              const newEntry = { id: 'row_' + Date.now(), name: name.trim(), choices: selections, uid: userUid };
+              if (GOOGLE_SCRIPT_URL) {
+                await fetch(GOOGLE_SCRIPT_URL, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                  body: JSON.stringify({ action: 'add', ...newEntry })
+                });
+                await fetchData();
+              } else {
+                const newData = [...responses, newEntry];
+                setResponses(newData);
+                localStorage.setItem('local_survey_data', JSON.stringify(newData));
+              }
+              setName('');
+              setSelections({});
+              setSubmitMessage('✅ 提交成功！已紀錄您的時間。');
+              setTimeout(() => { setSubmitMessage(''); setActiveTab('stats'); }, 1500);
+            } catch (error) {
+              setErrorMessage('儲存失敗，請檢查網路連線。');
+            }
+          };
+
+          const executeConfirmAction = async () => {
+            if (!confirmAction) return;
+            if (confirmAction.type === 'delete_all') {
+              if (GOOGLE_SCRIPT_URL) {
+                try {
+                  await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'delete_all' })
+                  });
+                  await fetchData();
+                } catch (error) { setErrorMessage('清除失敗，請檢查網路。'); }
+              } else {
+                setResponses([]); localStorage.removeItem('local_survey_data');
+              }
+            } else if (confirmAction.type === 'delete_single') {
+              if (GOOGLE_SCRIPT_URL) {
+                try {
+                  await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'delete', id: confirmAction.id })
+                  });
+                  await fetchData();
+                } catch (error) { setErrorMessage('取消失敗，請檢查網路。'); }
+              } else {
+                const newData = responses.filter(r => r.id !== confirmAction.id);
+                setResponses(newData); localStorage.setItem('local_survey_data', JSON.stringify(newData));
+              }
+            }
+            setConfirmAction(null);
+          };
+
+          const stats = useMemo(() => {
+            const data = {};
+            DATES.forEach(date => {
+              data[`${date}-noon`] = { count: 0, names: [] };
+              data[`${date}-evening`] = { count: 0, names: [] };
+            });
+            responses.forEach(res => {
+              Object.entries(res.choices).forEach(([date, times]) => {
+                if (times.noon) { data[`${date}-noon`].count++; data[`${date}-noon`].names.push(res.name); }
+                if (times.evening) { data[`${date}-evening`].count++; data[`${date}-evening`].names.push(res.name); }
+              });
+            });
+            const statsArray = [];
+            Object.entries(data).forEach(([key, value]) => {
+              if (value.count > 0) {
+                const [date, timeId] = key.split('-');
+                statsArray.push({
+                  id: key, date, timeId, timeLabel: timeId === 'noon' ? '中午 12:30' : '晚上 18:30',
+                  count: value.count, names: value.names
+                });
+              }
+            });
+            return statsArray.sort((a, b) => b.count - a.count);
+          }, [responses]);
+
+          const maxVotes = stats.length > 0 ? stats[0].count : 1;
+
+          if (isCloudLoading) {
+            return (
+              <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-blue-600 gap-4">
+                <i className="fa-solid fa-spinner fa-spin fa-3x"></i>
+                <h2 className="text-xl font-bold">正在連線...</h2>
+              </div>
+            );
+          }
+
+          return (
+            <div className="min-h-screen bg-[#f8fafc] text-gray-800 font-sans pb-12">
+              {/* Header */}
+              <header className="bg-gradient-to-r from-indigo-900 via-blue-700 to-cyan-600 text-white shadow-xl relative overflow-hidden border-b-4 border-yellow-400">
+                <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
+                  <i className="fa-solid fa-wand-magic-sparkles absolute top-4 left-4 text-4xl text-yellow-300 opacity-40 animate-pulse"></i>
+                  <i className="fa-solid fa-star absolute bottom-2 right-8 text-8xl text-yellow-300 opacity-20 transform rotate-12"></i>
+                  <i className="fa-solid fa-champagne-glasses absolute top-8 right-1/4 text-6xl text-white opacity-10 transform -rotate-12"></i>
+                  <i className="fa-solid fa-crown absolute -bottom-4 -left-4 text-9xl text-white opacity-5 transform -rotate-12"></i>
+                </div>
+                
+                <div className="max-w-3xl mx-auto px-4 py-10 md:py-12 text-center relative z-10">
+                  <div className="inline-flex items-center justify-center space-x-2 mb-4 bg-white/20 backdrop-blur-sm px-5 py-1.5 rounded-full border border-white/30 text-yellow-100 text-sm font-bold tracking-widest shadow-sm">
+                    <i className="fa-solid fa-utensils"></i>
+                    <span>隆重感恩・星光璀璨</span>
+                    <i className="fa-solid fa-utensils"></i>
+                  </div>
+                  <h1 className="text-3xl md:text-4xl font-extrabold mb-4 flex items-center justify-center gap-3 drop-shadow-lg">
+                    <i className="fa-solid fa-crown text-3xl md:text-4xl text-yellow-300 drop-shadow"></i>
+                    大同國小明星教師退休歡宴
+                    <i className="fa-solid fa-crown text-3xl md:text-4xl text-yellow-300 drop-shadow"></i>
+                  </h1>
+                  <p className="text-yellow-300 mt-2 font-black text-xl md:text-2xl tracking-widest mb-6 drop-shadow-md flex items-center justify-center gap-2">
+                    <i className="fa-solid fa-star text-lg"></i>
+                    魏汎百老師 熱情主約
+                    <i className="fa-solid fa-star text-lg"></i>
+                  </p>
+                  <div className="text-white/95 mt-2 text-base md:text-lg font-medium max-w-xl mx-auto bg-black/20 p-4 rounded-xl backdrop-blur-sm border border-white/10 shadow-inner">
+                    感謝老師多年的無私奉獻，讓我們齊聚一堂，共享歡樂時光！<br/>請選擇您可以出席的良辰吉時。
+                  </div>
+                </div>
+              </header>
+
+              {/* Tabs */}
+              <div className="max-w-3xl mx-auto px-4 mt-8">
+                <div className="flex bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden p-1.5 gap-1.5">
+                  <button onClick={() => setActiveTab('vote')} className={`flex-1 py-3.5 text-sm md:text-base font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${activeTab === 'vote' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md' : 'text-gray-500 hover:bg-blue-50 hover:text-blue-600'}`}>
+                    <i className="fa-solid fa-pen-to-square"></i> 填寫意願
+                  </button>
+                  <button onClick={() => setActiveTab('stats')} className={`flex-1 py-3.5 text-sm md:text-base font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${activeTab === 'stats' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md' : 'text-gray-500 hover:bg-blue-50 hover:text-blue-600'}`}>
+                    <i className="fa-solid fa-chart-bar"></i> 報名盛況 ({responses.length}人)
+                  </button>
+                </div>
+              </div>
+
+              {}
+              <main className="max-w-3xl mx-auto px-4 mt-6">
+                {activeTab === 'vote' && (
+                  <form onSubmit={handleSubmit} className="bg-white rounded-3xl shadow-xl border-t-4 border-t-blue-500 p-5 md:p-8 relative overflow-hidden">
+                    <div className="mb-8 relative z-10">
+                      <label className="block text-base font-bold text-gray-800 mb-3 flex items-center gap-2">
+                        <i className="fa-solid fa-users text-blue-600"></i>
+                        您的尊姓大名 <span className="text-blue-500">*</span>
+                      </label>
+                      <input type="text" value={name} onChange={(e) => {setName(e.target.value); setErrorMessage('');}} className="block w-full rounded-2xl border-gray-200 bg-blue-50/50 border-2 py-3.5 px-5 focus:ring-0 focus:border-blue-400 focus:bg-white outline-none transition-all text-lg font-medium shadow-sm" placeholder="請輸入姓名" />
+                    </div>
+
+                    <div className="mb-10 relative z-10">
+                      <label className="block text-base font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <i className="fa-regular fa-calendar text-blue-600"></i>
+                        可參加的日期與時間 (可複選)
+                      </label>
+                      <div className="space-y-3">
+                        {DATES.map(date => (
+                          <div key={date} className="flex flex-col md:flex-row md:items-center gap-3 p-3.5 rounded-2xl border border-gray-100 hover:border-blue-200 hover:bg-blue-50/50 transition-colors shadow-sm">
+                            <div className="font-bold text-gray-700 md:w-32 flex-shrink-0 text-center md:text-left bg-gray-50 md:bg-transparent py-2 rounded-lg md:py-0">{date}</div>
+                            <div className="flex gap-2 w-full">
+                              {TIMES.map(time => {
+                                const isSelected = selections[date]?.[time.id];
+                                return (
+                                  <button key={time.id} type="button" onClick={() => toggleSelection(date, time.id)} className={`flex-1 py-3 px-3 rounded-xl flex items-center justify-center gap-2 text-sm font-bold transition-all border-2 ${isSelected ? 'bg-blue-600 text-white border-blue-600 shadow-md scale-[1.02]' : 'bg-white text-gray-600 border-gray-100 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600'}`}>
+                                    {time.icon} {time.label} {isSelected && <i className="fa-solid fa-check ml-1"></i>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {errorMessage && (
+                      <div className="mb-6 p-4 bg-red-50 text-red-600 rounded-xl text-center font-bold border border-red-200 flex items-center justify-center gap-2 animate-bounce">
+                        <i className="fa-solid fa-circle-exclamation"></i> {errorMessage}
+                      </div>
+                    )}
+                    {submitMessage && (
+                      <div className="mb-6 p-4 bg-emerald-50 text-emerald-700 rounded-xl text-center font-bold text-lg border border-emerald-200 animate-pulse flex items-center justify-center gap-2">
+                        <i className="fa-solid fa-champagne-glasses"></i> {submitMessage}
+                      </div>
+                    )}
+
+                    <button type="submit" className="relative z-10 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 text-white font-black py-4 px-6 rounded-2xl hover:from-blue-700 hover:to-cyan-600 transition-all shadow-lg shadow-blue-300/50 flex items-center justify-center gap-2 text-lg md:text-xl transform hover:-translate-y-0.5">
+                      送出我的時間 <i className="fa-solid fa-chevron-right"></i>
+                    </button>
+                  </form>
+                )}
+
+                {}
+                {activeTab === 'stats' && (
+                  <div className="space-y-6">
+                    {/* Top 3 */}
+                    <div className="bg-gradient-to-br from-indigo-900 via-blue-700 to-cyan-600 rounded-3xl shadow-xl p-6 md:p-8 text-white relative overflow-hidden border-b-4 border-yellow-400">
+                      <i className="fa-solid fa-wand-magic-sparkles absolute top-2 right-2 text-6xl text-yellow-300 opacity-20"></i>
+                      <h2 className="text-2xl font-black mb-6 flex items-center gap-3 drop-shadow-md">
+                        <i className="fa-solid fa-trophy text-yellow-300"></i> 人氣最高時段 Top 3
+                      </h2>
+                      {stats.length > 0 ? (
+                        <div className="space-y-4 relative z-10">
+                          {stats.slice(0, 3).map((item, index) => (
+                            <div key={item.id} className="flex items-center justify-between bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-4 md:p-5 shadow-sm hover:bg-white/15 transition-colors">
+                              <div className="flex items-center gap-4">
+                                <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-lg shadow-inner ${index === 0 ? 'bg-gradient-to-br from-yellow-300 to-yellow-500 text-yellow-900 shadow-yellow-500/50' : 'bg-white/20 text-white'}`}>
+                                  {index + 1}
+                                </div>
+                                <div>
+                                  <div className="font-bold text-lg md:text-xl">{item.date}</div>
+                                  <div className="text-yellow-100 font-medium">{item.timeLabel}</div>
+                                </div>
+                              </div>
+                              <div className="text-3xl font-black flex items-baseline gap-1 text-yellow-300 drop-shadow-sm">
+                                {item.count} <span className="text-sm font-bold text-white">人</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-center py-10 text-yellow-100 bg-black/20 rounded-2xl backdrop-blur-sm border border-white/10 font-medium">目前還沒有人報名喔，趕快去搶頭香！</div>
+                      )}
+                    </div>
+
+                    {/* Bar Chart */}
+                    <div className="bg-white rounded-3xl shadow-lg border border-blue-100 p-5 md:p-8">
+                      <h3 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2">
+                        <i className="fa-solid fa-chart-bar text-blue-600"></i> 完整票數分佈 (總計回覆: {responses.length}人)
+                      </h3>
+                      <div className="space-y-6">
+                        {stats.map((item) => (
+                          <div key={item.id} className="group">
+                            <div className="flex justify-between text-sm mb-2">
+                              <span className="font-bold text-gray-700">{item.date} - {item.timeLabel}</span>
+                              <span className="text-blue-600 font-black">{item.count} 人</span>
+                            </div>
+                            <div className="w-full bg-gray-100 rounded-full h-3.5 overflow-hidden shadow-inner">
+                              <div className="bg-gradient-to-r from-cyan-400 to-blue-600 h-full rounded-full transition-all duration-1000 ease-out relative group-hover:opacity-90" style={{ width: `${(item.count / maxVotes) * 100}%` }} />
+                            </div>
+                            {item.names && item.names.length > 0 && (
+                              <div className="text-sm text-gray-600 mt-2.5 flex gap-2 flex-wrap items-center bg-blue-50/50 p-2 rounded-lg">
+                                <span className="font-bold text-blue-600"><i className="fa-solid fa-check"></i> 已報名：</span> {item.names.join('、')}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Participant List */}
+                    <div className="bg-white rounded-3xl shadow-lg border border-blue-100 p-5 md:p-8 mb-6 relative">
+                      <div className="flex justify-between items-center mb-5">
+                        <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                          <i className="fa-solid fa-users text-blue-600"></i> 已回覆名單總覽
+                        </h3>
+                        {responses.length > 0 && (
+                          <button onClick={() => setConfirmAction({type: 'delete_all'})} className="text-xs text-red-400 hover:text-red-600 underline underline-offset-2 flex items-center gap-1">
+                            <i className="fa-solid fa-circle-exclamation"></i> 清除所有測試資料
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2.5">
+                        {responses.map((res, i) => (
+                          <div key={res.id || i} className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-blue-800 font-bold pl-4 pr-2 py-2 rounded-xl text-sm shadow-sm flex items-center gap-1 transition-transform hover:scale-105 cursor-default">
+                            <i className="fa-solid fa-user mr-1 text-xs"></i> {res.name}
+                            {res.uid === userUid && (
+                              <button onClick={() => setConfirmAction({type: 'delete_single', id: res.id})} className="ml-1 p-1.5 rounded-full hover:bg-red-100 text-red-500 transition-colors" title="取消報名">
+                                <i className="fa-solid fa-xmark"></i>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </main>
+
+              {}
+              {confirmAction && (
+                <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm transition-opacity">
+                  <div className="bg-white rounded-2xl p-6 md:p-8 max-w-sm w-full shadow-2xl">
+                    <div className="flex items-center gap-3 mb-4 text-red-600">
+                      <i className="fa-solid fa-circle-exclamation text-3xl"></i>
+                      <h3 className="text-xl font-bold">{confirmAction.type === 'delete_all' ? '確定要清除所有資料？' : '確定要取消這筆報名？'}</h3>
+                    </div>
+                    <p className="text-gray-600 mb-8 font-medium">這個動作執行後將無法復原喔！</p>
+                    <div className="flex gap-3 justify-end">
+                      <button onClick={() => setConfirmAction(null)} className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors">先不要</button>
+                      <button onClick={executeConfirmAction} className="px-5 py-2.5 bg-red-500 hover:bg-red-600 text-white font-bold rounded-xl transition-colors shadow-md shadow-red-200">確定刪除</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
